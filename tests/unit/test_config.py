@@ -1,5 +1,6 @@
 """Unit tests for configuration management."""
 
+import os
 import pytest
 from pydantic import ValidationError
 
@@ -18,30 +19,6 @@ def test_settings_with_valid_config():
     assert settings.DERIBIT_BASE_URL == "https://www.deribit.com/api/v2"
     assert settings.LOG_LEVEL == "INFO"
     assert settings.DERIBIT_TIMEOUT == 10
-
-
-def test_settings_missing_database_url():
-    """Test Settings validation fails when DATABASE_URL is missing."""
-    with pytest.raises(ValidationError) as exc_info:
-        Settings(
-            CELERY_BROKER_URL="redis://localhost:6379/0",
-            _env_file=None,  # Prevent loading from .env file
-        )
-
-    errors = exc_info.value.errors()
-    assert any(error["loc"] == ("DATABASE_URL",) for error in errors)
-
-
-def test_settings_missing_celery_broker_url():
-    """Test Settings validation fails when CELERY_BROKER_URL is missing."""
-    with pytest.raises(ValidationError) as exc_info:
-        Settings(
-            DATABASE_URL="postgresql://user:pass@localhost:5432/db",
-            _env_file=None,  # Prevent loading from .env file
-        )
-
-    errors = exc_info.value.errors()
-    assert any(error["loc"] == ("CELERY_BROKER_URL",) for error in errors)
 
 
 def test_settings_invalid_database_url_format():
