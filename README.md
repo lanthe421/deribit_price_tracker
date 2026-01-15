@@ -1,7 +1,7 @@
 # 🚀 Трекер цен Deribit
 
-[![Pipeline Status](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/badges/main/pipeline.svg)](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/-/commits/main)
-[![Coverage Report](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/badges/main/coverage.svg)](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/-/commits/main)
+[![Pipeline Status](https://gitlab.com/lanthe421/deribit-price-tracker/badges/main/pipeline.svg)](https://gitlab.com/lanthe421/deribit-price-tracker/-/commits/main)
+[![Coverage Report](https://gitlab.com/lanthe421/deribit-price-tracker/badges/main/coverage.svg)](https://gitlab.com/lanthe421/deribit-price-tracker/-/commits/main)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
