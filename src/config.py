@@ -1,43 +1,43 @@
-"""Configuration management using Pydantic Settings."""
+"""Управление конфигурацией с использованием Pydantic Settings."""
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application configuration settings loaded from environment variables."""
+    """Настройки конфигурации приложения, загружаемые из переменных окружения."""
 
-    # Database configuration
+    # Конфигурация базы данных
     DATABASE_URL: str = Field(
         ...,
-        description="PostgreSQL database connection URL",
+        description="URL подключения к базе данных PostgreSQL",
         examples=["postgresql://user:password@localhost:5432/dbname"],
     )
 
-    # Celery configuration
+    # Конфигурация Celery
     CELERY_BROKER_URL: str = Field(
         ...,
-        description="Redis broker URL for Celery",
+        description="URL брокера Redis для Celery",
         examples=["redis://localhost:6379/0"],
     )
 
-    # Deribit API configuration
+    # Конфигурация Deribit API
     DERIBIT_BASE_URL: str = Field(
         default="https://www.deribit.com/api/v2",
-        description="Base URL for Deribit API",
+        description="Базовый URL для Deribit API",
     )
 
     DERIBIT_TIMEOUT: int = Field(
         default=10,
-        description="Timeout in seconds for Deribit API requests",
+        description="Таймаут в секундах для запросов к Deribit API",
         ge=1,
         le=60,
     )
 
-    # Application configuration
+    # Конфигурация приложения
     LOG_LEVEL: str = Field(
         default="INFO",
-        description="Logging level for the application",
+        description="Уровень логирования для приложения",
     )
 
     model_config = SettingsConfigDict(
@@ -50,46 +50,49 @@ class Settings(BaseSettings):
     @field_validator("DATABASE_URL")
     @classmethod
     def validate_database_url(cls, v: str) -> str:
-        """Validate that DATABASE_URL is not empty and has proper format."""
+        """Проверить, что DATABASE_URL не пустой и имеет правильный формат."""
         if not v or not v.strip():
-            raise ValueError("DATABASE_URL cannot be empty")
+            raise ValueError("DATABASE_URL не может быть пустым")
         if not v.startswith(("postgresql://", "postgres://")):
-            raise ValueError(
-                "DATABASE_URL must start with 'postgresql://' or 'postgres://'"
-            )
+            raise ValueError("DATABASE_URL должен начинаться с 'postgresql://' или 'postgres://'")
         return v
 
     @field_validator("CELERY_BROKER_URL")
     @classmethod
     def validate_celery_broker_url(cls, v: str) -> str:
-        """Validate that CELERY_BROKER_URL is not empty and has proper format."""
+        """Проверить, что CELERY_BROKER_URL не пустой и имеет правильный формат."""
         if not v or not v.strip():
-            raise ValueError("CELERY_BROKER_URL cannot be empty")
+            raise ValueError("CELERY_BROKER_URL не может быть пустым")
         if not v.startswith("redis://"):
-            raise ValueError("CELERY_BROKER_URL must start with 'redis://'")
+            raise ValueError("CELERY_BROKER_URL должен начинаться с 'redis://'")
         return v
 
     @field_validator("LOG_LEVEL")
     @classmethod
     def validate_log_level(cls, v: str) -> str:
-        """Validate that LOG_LEVEL is a valid logging level."""
+        """Проверить, что LOG_LEVEL является допустимым уровнем логирования."""
         valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
         v_upper = v.upper()
         if v_upper not in valid_levels:
-            raise ValueError(
-                f"LOG_LEVEL must be one of {valid_levels}, got '{v}'"
-            )
+            raise ValueError(f"LOG_LEVEL должен быть одним из {valid_levels}, получен '{v}'")
         return v_upper
+
+
+# Глобальный экземпляр настроек
+_settings: Settings | None = None
 
 
 def get_settings() -> Settings:
     """
-    Get application settings instance.
-    
-    This function creates and returns a Settings instance.
-    It can be used for dependency injection in FastAPI.
-    
+    Получить экземпляр настроек приложения.
+
+    Эта функция создает и возвращает экземпляр Settings.
+    Использует паттерн singleton для избежания повторного чтения переменных окружения.
+
     Returns:
-        Settings: Application configuration settings
+        Settings: Настройки конфигурации приложения
     """
-    return Settings()
+    global _settings
+    if _settings is None:
+        _settings = Settings()  # type: ignore[call-arg]
+    return _settings

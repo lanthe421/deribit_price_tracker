@@ -1,4 +1,4 @@
-"""Service layer for price operations."""
+"""Слой сервисов для операций с ценами."""
 
 import logging
 from typing import List, Optional
@@ -11,134 +11,134 @@ logger = logging.getLogger(__name__)
 
 
 class ServiceError(Exception):
-    """Exception raised when service operation fails."""
+    """Исключение, возникающее при неудаче операции сервиса."""
 
     pass
 
 
 class PriceService:
     """
-    Service layer for price operations.
-    
-    This class coordinates between the Deribit API client and the repository layer,
-    implementing business logic for fetching and querying cryptocurrency prices.
-    
+    Слой сервисов для операций с ценами.
+
+    Этот класс координирует между клиентом Deribit API и слоем репозитория,
+    реализуя бизнес-логику для получения и запроса цен криптовалют.
+
     Attributes:
-        repository: PriceRepository for database operations
-        deribit_client: DeribitClient for API operations
+        repository: PriceRepository для операций с базой данных
+        deribit_client: DeribitClient для операций API
     """
 
     def __init__(self, repository: PriceRepository, deribit_client: DeribitClient):
         """
-        Initialize service with repository and API client.
-        
+        Инициализировать сервис с репозиторием и API клиентом.
+
         Args:
-            repository: PriceRepository instance for database operations
-            deribit_client: DeribitClient instance for API operations
+            repository: Экземпляр PriceRepository для операций с базой данных
+            deribit_client: Экземпляр DeribitClient для операций API
         """
         self.repository = repository
         self.deribit_client = deribit_client
-        logger.info("Initialized PriceService")
+        logger.info("Инициализирован PriceService")
 
     async def fetch_and_store_price(self, ticker: str) -> PriceRecord:
         """
-        Fetch price from Deribit and store in database.
-        
-        This method fetches the current index price for a ticker from the Deribit API
-        and stores it in the database. It converts the timestamp from milliseconds
-        to seconds for storage.
-        
+        Получить цену из Deribit и сохранить в базе данных.
+
+        Этот метод получает текущую индексную цену для тикера из Deribit API
+        и сохраняет её в базе данных. Он конвертирует timestamp из миллисекунд
+        в секунды для хранения.
+
         Args:
-            ticker: Currency pair to fetch (e.g., "btc_usd", "eth_usd")
-            
+            ticker: Валютная пара для получения (например, "btc_usd", "eth_usd")
+
         Returns:
-            Stored PriceRecord with generated ID
-            
+            Сохраненная PriceRecord с сгенерированным ID
+
         Raises:
-            ServiceError: When fetch or store operation fails
+            ServiceError: Когда операция получения или сохранения не удалась
         """
         try:
-            # Fetch price from Deribit API
-            logger.debug(f"Fetching price for ticker={ticker}")
+            # Получить цену из Deribit API
+            logger.debug(f"Получение цены для ticker={ticker}")
             index_price = await self.deribit_client.get_index_price(ticker)
-            
-            # Convert timestamp from milliseconds to seconds
+
+            # Конвертировать timestamp из миллисекунд в секунды
             timestamp_seconds = index_price.timestamp // 1000
-            
-            # Create price record
+
+            # Создать запись цены
             price_record = PriceRecord(
                 ticker=index_price.ticker,
                 price=index_price.price,
                 timestamp=timestamp_seconds,
             )
-            
-            # Store in database
-            logger.debug(f"Storing price record for ticker={ticker}")
+
+            # Сохранить в базе данных
+            logger.debug(f"Сохранение записи цены для ticker={ticker}")
             saved_record = self.repository.save_price(price_record)
-            
+
             logger.info(
-                f"Successfully fetched and stored price for {ticker}: "
-                f"${saved_record.price} at timestamp {saved_record.timestamp}"
+                f"Успешно получена и сохранена цена для {ticker}: "
+                f"${saved_record.price} на timestamp {saved_record.timestamp}"
             )
-            
+
             return saved_record
-            
+
         except DeribitAPIError as e:
-            logger.error(f"Failed to fetch price from Deribit API for {ticker}: {e}")
-            raise ServiceError(f"Failed to fetch price from API: {e}") from e
+            logger.error(f"Не удалось получить цену из Deribit API для {ticker}: {e}")
+            raise ServiceError(f"Не удалось получить цену из API: {e}") from e
         except Exception as e:
-            logger.error(f"Failed to fetch and store price for {ticker}: {e}")
-            raise ServiceError(f"Failed to fetch and store price: {e}") from e
+            logger.error(f"Не удалось получить и сохранить цену для {ticker}: {e}")
+            raise ServiceError(f"Не удалось получить и сохранить цену: {e}") from e
 
     def get_all_prices(self, ticker: str) -> List[PriceRecord]:
         """
-        Get all historical prices for a ticker.
-        
+        Получить все исторические цены для тикера.
+
         Args:
-            ticker: Currency pair identifier (e.g., "btc_usd", "eth_usd")
-            
+            ticker: Идентификатор валютной пары (например, "btc_usd", "eth_usd")
+
         Returns:
-            List of all PriceRecord objects for the ticker, ordered by timestamp
-            
+            Список всех объектов PriceRecord для тикера, упорядоченный по timestamp
+
         Raises:
-            ServiceError: When query operation fails
+            ServiceError: Когда операция запроса не удалась
         """
         try:
-            logger.debug(f"Retrieving all prices for ticker={ticker}")
+            logger.debug(f"Получение всех цен для ticker={ticker}")
             records = self.repository.get_all_by_ticker(ticker)
-            logger.info(f"Retrieved {len(records)} price records for {ticker}")
+            logger.info(f"Получено {len(records)} записей цен для {ticker}")
             return records
         except Exception as e:
-            logger.error(f"Failed to retrieve all prices for {ticker}: {e}")
-            raise ServiceError(f"Failed to retrieve prices: {e}") from e
+            logger.error(f"Не удалось получить все цены для {ticker}: {e}")
+            raise ServiceError(f"Не удалось получить цены: {e}") from e
 
     def get_latest_price(self, ticker: str) -> Optional[PriceRecord]:
         """
-        Get the latest price for a ticker.
-        
+        Получить последнюю цену для тикера.
+
         Args:
-            ticker: Currency pair identifier (e.g., "btc_usd", "eth_usd")
-            
+            ticker: Идентификатор валютной пары (например, "btc_usd", "eth_usd")
+
         Returns:
-            Most recent PriceRecord or None if no records exist
-            
+            Самая последняя PriceRecord или None если записи не существуют
+
         Raises:
-            ServiceError: When query operation fails
+            ServiceError: Когда операция запроса не удалась
         """
         try:
-            logger.debug(f"Retrieving latest price for ticker={ticker}")
+            logger.debug(f"Получение последней цены для ticker={ticker}")
             record = self.repository.get_latest_by_ticker(ticker)
             if record:
                 logger.info(
-                    f"Retrieved latest price for {ticker}: "
-                    f"${record.price} at timestamp {record.timestamp}"
+                    f"Получена последняя цена для {ticker}: "
+                    f"${record.price} на timestamp {record.timestamp}"
                 )
             else:
-                logger.info(f"No price records found for {ticker}")
+                logger.info(f"Записи цен для {ticker} не найдены")
             return record
         except Exception as e:
-            logger.error(f"Failed to retrieve latest price for {ticker}: {e}")
-            raise ServiceError(f"Failed to retrieve latest price: {e}") from e
+            logger.error(f"Не удалось получить последнюю цену для {ticker}: {e}")
+            raise ServiceError(f"Не удалось получить последнюю цену: {e}") from e
 
     def get_prices_by_date_range(
         self,
@@ -147,34 +147,29 @@ class PriceService:
         end_date: Optional[int] = None,
     ) -> List[PriceRecord]:
         """
-        Get prices filtered by date range.
-        
+        Получить цены с фильтром по диапазону дат.
+
         Args:
-            ticker: Currency pair identifier (e.g., "btc_usd", "eth_usd")
-            start_date: Start timestamp (UNIX seconds), inclusive. None means no lower bound
-            end_date: End timestamp (UNIX seconds), inclusive. None means no upper bound
-            
+            ticker: Идентификатор валютной пары (например, "btc_usd", "eth_usd")
+            start_date: Начальный timestamp (UNIX секунды), включительно.
+                None означает без нижней границы
+            end_date: Конечный timestamp (UNIX секунды), включительно.
+                None означает без верхней границы
+
         Returns:
-            List of PriceRecord objects within the date range, ordered by timestamp
-            
+            Список объектов PriceRecord в диапазоне дат, упорядоченный по timestamp
+
         Raises:
-            ServiceError: When query operation fails
+            ServiceError: Когда операция запроса не удалась
         """
         try:
             logger.debug(
-                f"Retrieving prices for ticker={ticker} "
-                f"with date range: start={start_date}, end={end_date}"
+                f"Получение цен для ticker={ticker} "
+                f"с диапазоном дат: start={start_date}, end={end_date}"
             )
-            records = self.repository.get_by_ticker_and_date_range(
-                ticker, start_date, end_date
-            )
-            logger.info(
-                f"Retrieved {len(records)} price records for {ticker} "
-                f"within date range"
-            )
+            records = self.repository.get_by_ticker_and_date_range(ticker, start_date, end_date)
+            logger.info(f"Получено {len(records)} записей цен для {ticker} в диапазоне дат")
             return records
         except Exception as e:
-            logger.error(
-                f"Failed to retrieve prices by date range for {ticker}: {e}"
-            )
-            raise ServiceError(f"Failed to retrieve prices by date range: {e}") from e
+            logger.error(f"Не удалось получить цены по диапазону дат для {ticker}: {e}")
+            raise ServiceError(f"Не удалось получить цены по диапазону дат: {e}") from e

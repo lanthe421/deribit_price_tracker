@@ -1,4 +1,4 @@
-"""Database connection and session management."""
+"""Подключение к базе данных и управление сессиями."""
 
 import logging
 from typing import Generator
@@ -9,22 +9,22 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.config import get_settings
-from src.models import Base
+from src.models.price_record import Base
 
 logger = logging.getLogger(__name__)
 
 
 def get_engine() -> Engine:
     """
-    Create and return SQLAlchemy engine.
-    
+    Создать и вернуть SQLAlchemy engine.
+
     Returns:
-        Engine: SQLAlchemy engine instance
+        Engine: Экземпляр SQLAlchemy engine
     """
     settings = get_settings()
     engine = create_engine(
         settings.DATABASE_URL,
-        pool_pre_ping=True,  # Enable connection health checks
+        pool_pre_ping=True,  # Включить проверки состояния подключения
         pool_size=5,
         max_overflow=10,
         echo=settings.LOG_LEVEL == "DEBUG",
@@ -32,31 +32,31 @@ def get_engine() -> Engine:
     return engine
 
 
-def get_session_factory(engine: Engine) -> sessionmaker:
+def get_session_factory(engine: Engine) -> sessionmaker[Session]:
     """
-    Create and return session factory.
-    
+    Создать и вернуть фабрику сессий.
+
     Args:
-        engine: SQLAlchemy engine instance
-        
+        engine: Экземпляр SQLAlchemy engine
+
     Returns:
-        sessionmaker: Session factory for creating database sessions
+        sessionmaker: Фабрика сессий для создания сессий базы данных
     """
     return sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def get_session(engine: Engine) -> Generator[Session, None, None]:
     """
-    Get database session with automatic cleanup.
-    
-    This is a generator function that yields a database session
-    and ensures proper cleanup after use.
-    
+    Получить сессию базы данных с автоматической очисткой.
+
+    Это генераторная функция, которая возвращает сессию базы данных
+    и обеспечивает правильную очистку после использования.
+
     Args:
-        engine: SQLAlchemy engine instance
-        
+        engine: Экземпляр SQLAlchemy engine
+
     Yields:
-        Session: Database session
+        Session: Сессия базы данных
     """
     SessionFactory = get_session_factory(engine)
     session = SessionFactory()
@@ -68,74 +68,74 @@ def get_session(engine: Engine) -> Generator[Session, None, None]:
 
 def create_tables(engine: Engine) -> None:
     """
-    Create all database tables defined in models.
-    
-    This function creates all tables that are defined in the SQLAlchemy
-    models. It's idempotent - running it multiple times won't cause errors
-    if tables already exist.
-    
+    Создать все таблицы базы данных, определенные в моделях.
+
+    Эта функция создает все таблицы, которые определены в SQLAlchemy
+    моделях. Она идемпотентна - многократный запуск не вызовет ошибок,
+    если таблицы уже существуют.
+
     Args:
-        engine: SQLAlchemy engine instance
-        
+        engine: Экземпляр SQLAlchemy engine
+
     Raises:
-        OperationalError: If database connection fails
+        OperationalError: Если подключение к базе данных не удалось
     """
     try:
-        logger.info("Creating database tables...")
+        logger.info("Создание таблиц базы данных...")
         Base.metadata.create_all(bind=engine)
-        logger.info("Database tables created successfully")
+        logger.info("Таблицы базы данных успешно созданы")
     except OperationalError as e:
-        logger.error(f"Failed to create database tables: {e}")
+        logger.error(f"Не удалось создать таблицы базы данных: {e}")
         raise
 
 
 def check_database_connection(engine: Engine) -> bool:
     """
-    Check if database connection is healthy.
-    
-    This function attempts to execute a simple query to verify
-    that the database connection is working properly.
-    
+    Проверить, работает ли подключение к базе данных.
+
+    Эта функция пытается выполнить простой запрос для проверки
+    того, что подключение к базе данных работает правильно.
+
     Args:
-        engine: SQLAlchemy engine instance
-        
+        engine: Экземпляр SQLAlchemy engine
+
     Returns:
-        bool: True if connection is healthy, False otherwise
+        bool: True если подключение работает, False в противном случае
     """
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-        logger.info("Database connection is healthy")
+        logger.info("Подключение к базе данных работает")
         return True
     except OperationalError as e:
-        logger.error(f"Database connection check failed: {e}")
+        logger.error(f"Проверка подключения к базе данных не удалась: {e}")
         return False
 
 
 def initialize_database() -> Engine:
     """
-    Initialize database: create engine, check connection, and create tables.
-    
-    This is a convenience function that performs all necessary steps
-    to set up the database for the application.
-    
+    Инициализировать базу данных: создать engine, проверить подключение и создать таблицы.
+
+    Это удобная функция, которая выполняет все необходимые шаги
+    для настройки базы данных для приложения.
+
     Returns:
-        Engine: SQLAlchemy engine instance
-        
+        Engine: Экземпляр SQLAlchemy engine
+
     Raises:
-        OperationalError: If database connection or table creation fails
+        OperationalError: Если подключение к базе данных или создание таблиц не удалось
     """
     engine = get_engine()
-    
-    # Check database connection
+
+    # Проверить подключение к базе данных
     if not check_database_connection(engine):
         raise OperationalError(
-            "Failed to connect to database",
+            "Не удалось подключиться к базе данных",
             params=None,
-            orig=None,
+            orig=Exception("Подключение к базе данных не удалось"),
         )
-    
-    # Create tables
+
+    # Создать таблицы
     create_tables(engine)
-    
+
     return engine

@@ -1,143 +1,157 @@
-"""Celery tasks for periodic price fetching."""
+"""Задачи Celery для периодического получения цен."""
 
-import asyncio
 import logging
+from typing import Any, Dict, List
+
+import httpx
 
 from src.celery_app import celery_app
-from src.clients.deribit_client import DeribitClient
 from src.config import get_settings
 from src.database import get_engine, get_session_factory
+from src.models.price_record import PriceRecord
 from src.repositories.price_repository import PriceRepository
-from src.services.price_service import PriceService, ServiceError
 
 logger = logging.getLogger(__name__)
 
-# Configured tickers to fetch
-CONFIGURED_TICKERS = ["btc_usd", "eth_usd"]
+# Настроенные тикеры для получения
+CONFIGURED_TICKERS: List[str] = ["btc_usd", "eth_usd"]
 
 
-async def fetch_and_store_single_price(ticker: str) -> None:
+def fetch_price_from_deribit(ticker: str, base_url: str, timeout: int) -> Dict[str, Any]:
     """
-    Fetch and store price for a single ticker.
-    
-    This is a helper function that creates the necessary dependencies
-    and calls the service layer to fetch and store a price.
-    
+    Получить цену из Deribit API синхронно.
+
     Args:
-        ticker: Currency pair to fetch (e.g., "btc_usd", "eth_usd")
-        
+        ticker: Валютная пара для получения (например, "btc_usd", "eth_usd")
+        base_url: Базовый URL Deribit API
+        timeout: Таймаут запроса в секундах
+
+    Returns:
+        Dict с данными о цене
+
     Raises:
-        ServiceError: When fetch or store operation fails
+        Exception: Когда API запрос не удался
+    """
+    url = f"{base_url}/public/get_index_price"
+    params = {"index_name": ticker}
+
+    with httpx.Client(timeout=timeout) as client:
+        response = client.get(url, params=params)
+        response.raise_for_status()
+
+        data = response.json()
+        if "result" not in data:
+            raise ValueError(f"Неверный ответ API: {data}")
+
+        result = data["result"]
+        
+        # Deribit возвращает timestamp в микросекундах на верхнем уровне (поле usIn)
+        # Конвертировать из микросекунд в миллисекунды, затем в секунды
+        timestamp_us = data.get("usIn", 0)
+        timestamp_seconds = timestamp_us // 1000000 if timestamp_us else 0
+        
+        return {
+            "ticker": ticker,
+            "price": result["index_price"],
+            "timestamp": timestamp_seconds,
+        }
+
+
+def fetch_and_store_single_price(ticker: str) -> None:
+    """
+    Получить и сохранить цену для одного тикера синхронно.
+
+    Args:
+        ticker: Валютная пара для получения (например, "btc_usd", "eth_usd")
+
+    Raises:
+        Exception: Когда операция получения или сохранения не удалась
     """
     settings = get_settings()
-    
-    # Create Deribit client
-    deribit_client = DeribitClient(
-        base_url=settings.DERIBIT_BASE_URL,
-        timeout=settings.DERIBIT_TIMEOUT,
-    )
-    
+
+    # Создать сессию базы данных
+    engine = get_engine()
+    SessionFactory = get_session_factory(engine)
+    session = SessionFactory()
+
     try:
-        # Create database session
-        engine = get_engine()
-        SessionFactory = get_session_factory(engine)
-        session = SessionFactory()
-        
-        try:
-            # Create repository and service
-            repository = PriceRepository(db_session=session)
-            service = PriceService(
-                repository=repository,
-                deribit_client=deribit_client,
-            )
-            
-            # Fetch and store price
-            await service.fetch_and_store_price(ticker)
-            
-            # Commit transaction
-            session.commit()
-            
-        except Exception as e:
-            session.rollback()
-            raise
-        finally:
-            session.close()
-            
+        # Получить цену из API
+        price_data = fetch_price_from_deribit(
+            ticker=ticker,
+            base_url=settings.DERIBIT_BASE_URL,
+            timeout=settings.DERIBIT_TIMEOUT,
+        )
+
+        # Создать запись о цене
+        price_record = PriceRecord(
+            ticker=price_data["ticker"],
+            price=price_data["price"],
+            timestamp=price_data["timestamp"],
+        )
+
+        # Сохранить в базу данных
+        repository = PriceRepository(db_session=session)
+        repository.save_price(price_record)
+
+        logger.info(f"Успешно получена и сохранена цена для {ticker}: " f"${price_data['price']}")
+
+    except Exception:
+        session.rollback()
+        raise
     finally:
-        # Always close the client
-        await deribit_client.close()
+        session.close()
 
 
-@celery_app.task(
+@celery_app.task(  # type: ignore[misc]
     name="fetch_crypto_prices",
     bind=True,
     max_retries=3,
     default_retry_delay=60,
 )
-def fetch_crypto_prices(self) -> dict:
+def fetch_crypto_prices(self: Any) -> Dict[str, Any]:
     """
-    Celery task to fetch prices for all configured tickers.
-    
-    This task runs periodically (every 60 seconds) and fetches the current
-    index price for each configured cryptocurrency ticker from the Deribit API.
-    Prices are stored in the PostgreSQL database.
-    
-    The task handles errors gracefully - if fetching fails for one ticker,
-    it continues with the remaining tickers. Each ticker's success/failure
-    is logged and returned in the result.
-    
+    Задача Celery для получения цен всех настроенных тикеров.
+
+    Эта задача выполняется периодически (каждые 60 секунд) и получает текущую
+    индексную цену для каждого настроенного тикера криптовалюты из Deribit API.
+    Цены сохраняются в базе данных PostgreSQL.
+
+    Задача обрабатывает ошибки корректно - если получение не удается для одного тикера,
+    она продолжает с остальными тикерами. Успех/неудача каждого тикера
+    логируется и возвращается в результате.
+
     Returns:
-        dict: Dictionary with ticker results and summary
-            {
-                "success": bool,
-                "results": {
-                    "btc_usd": {"success": True, "error": None},
-                    "eth_usd": {"success": False, "error": "error message"}
-                },
-                "total": int,
-                "successful": int,
-                "failed": int
-            }
+        dict: Словарь с результатами тикеров и сводкой
     """
-    logger.info(f"Starting periodic price fetch for tickers: {CONFIGURED_TICKERS}")
-    
-    results = {}
+    logger.info(f"Начало периодического получения цен для тикеров: {CONFIGURED_TICKERS}")
+
+    results: Dict[str, Dict[str, Any]] = {}
     successful_count = 0
     failed_count = 0
-    
+
     for ticker in CONFIGURED_TICKERS:
         try:
-            logger.info(f"Fetching price for {ticker}")
-            
-            # Run async function in event loop
-            asyncio.run(fetch_and_store_single_price(ticker))
-            
+            logger.info(f"Получение цены для {ticker}")
+
+            # Получить и сохранить цену синхронно
+            fetch_and_store_single_price(ticker)
+
             results[ticker] = {
                 "success": True,
                 "error": None,
             }
             successful_count += 1
-            logger.info(f"Successfully fetched and stored price for {ticker}")
-            
-        except ServiceError as e:
+
+        except Exception as e:
             error_msg = str(e)
             results[ticker] = {
                 "success": False,
                 "error": error_msg,
             }
             failed_count += 1
-            logger.error(f"Failed to fetch price for {ticker}: {error_msg}")
-            
-        except Exception as e:
-            error_msg = f"Unexpected error: {str(e)}"
-            results[ticker] = {
-                "success": False,
-                "error": error_msg,
-            }
-            failed_count += 1
-            logger.error(f"Unexpected error fetching price for {ticker}: {e}", exc_info=True)
-    
-    # Prepare summary
+            logger.error(f"Не удалось получить цену для {ticker}: {error_msg}")
+
+    # Подготовить сводку
     summary = {
         "success": failed_count == 0,
         "results": results,
@@ -145,11 +159,11 @@ def fetch_crypto_prices(self) -> dict:
         "successful": successful_count,
         "failed": failed_count,
     }
-    
+
     logger.info(
-        f"Completed periodic price fetch: "
-        f"{successful_count}/{len(CONFIGURED_TICKERS)} successful, "
-        f"{failed_count} failed"
+        f"Завершено периодическое получение цен: "
+        f"{successful_count}/{len(CONFIGURED_TICKERS)} успешно, "
+        f"{failed_count} неудачно"
     )
-    
+
     return summary

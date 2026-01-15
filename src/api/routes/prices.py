@@ -1,11 +1,12 @@
-"""API routes for price queries."""
+"""API маршруты для запросов цен."""
 
 import logging
-from decimal import Decimal
-from typing import List, Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncGenerator, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from src.clients.deribit_client import DeribitClient
 from src.config import get_settings
@@ -18,16 +19,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-# Response models
+# Модели ответов
 class PriceRecordResponse(BaseModel):
-    """Response model for a single price record."""
+    """Модель ответа для одной записи цены."""
 
-    ticker: str = Field(..., description="Currency pair identifier")
-    price: str = Field(..., description="Price value as string to preserve precision")
-    timestamp: int = Field(..., description="UNIX timestamp in seconds")
+    ticker: str = Field(..., description="Идентификатор валютной пары")
+    price: str = Field(..., description="Значение цены как строка для сохранения точности")
+    timestamp: int = Field(..., description="UNIX timestamp в секундах")
 
     class Config:
-        """Pydantic configuration."""
+        """Конфигурация Pydantic."""
 
         json_schema_extra = {
             "example": {
@@ -38,44 +39,60 @@ class PriceRecordResponse(BaseModel):
         }
 
 
-def get_price_service(request: Request) -> PriceService:
+def get_db_session(request: Request) -> Session:
     """
-    Dependency to get PriceService instance.
-    
+    Зависимость для получения сессии базы данных.
+
     Args:
-        request: FastAPI request object
-        
+        request: Объект запроса FastAPI
+
     Returns:
-        PriceService: Configured service instance
+        Session: Сессия базы данных
+    """
+    session_gen = get_session(request.app.state.db_engine)
+    return next(session_gen)
+
+
+@asynccontextmanager
+async def get_price_service(db_session: Session) -> AsyncGenerator[PriceService, None]:
+    """
+    Менеджер контекста для получения экземпляра PriceService с правильной очисткой ресурсов.
+
+    Args:
+        db_session: Сессия базы данных
+
+    Yields:
+        PriceService: Настроенный экземпляр сервиса с автоматической очисткой
     """
     settings = get_settings()
-    
-    # Get database session
-    session_gen = get_session(request.app.state.db_engine)
-    session = next(session_gen)
-    
-    # Create repository
-    repository = PriceRepository(session)
-    
-    # Create Deribit client
+
+    # Создать репозиторий
+    repository = PriceRepository(db_session)
+
+    # Создать клиент Deribit
     deribit_client = DeribitClient(
         base_url=settings.DERIBIT_BASE_URL,
         timeout=settings.DERIBIT_TIMEOUT,
     )
-    
-    # Create and return service
-    return PriceService(repository, deribit_client)
+
+    try:
+        # Создать и вернуть сервис
+        service = PriceService(repository, deribit_client)
+        yield service
+    finally:
+        # Всегда закрывать клиент
+        await deribit_client.close()
 
 
-def convert_to_response(price_record) -> PriceRecordResponse:
+def convert_to_response(price_record: Any) -> PriceRecordResponse:
     """
-    Convert PriceRecord model to response format.
-    
+    Конвертировать модель PriceRecord в формат ответа.
+
     Args:
-        price_record: PriceRecord database model
-        
+        price_record: Модель базы данных PriceRecord
+
     Returns:
-        PriceRecordResponse: API response model
+        PriceRecordResponse: Модель ответа API
     """
     return PriceRecordResponse(
         ticker=price_record.ticker,
@@ -87,193 +104,191 @@ def convert_to_response(price_record) -> PriceRecordResponse:
 @router.get(
     "/prices/all",
     response_model=List[PriceRecordResponse],
-    summary="Get all price records for a ticker",
-    description="Retrieve all historical price records for a specific cryptocurrency ticker",
+    summary="Получить все записи цен для тикера",
+    description="Получить все исторические записи цен для конкретного тикера криптовалюты",
 )
 async def get_all_prices(
-    request: Request,
     ticker: str = Query(
         ...,
-        description="Currency pair identifier (e.g., 'btc_usd', 'eth_usd')",
+        description="Идентификатор валютной пары (например, 'btc_usd', 'eth_usd')",
         example="btc_usd",
+        regex="^(btc_usd|eth_usd)$",
     ),
+    db_session: Session = Depends(get_db_session),
 ) -> List[PriceRecordResponse]:
     """
-    Get all price records for a specific ticker.
-    
+    Получить все записи цен для конкретного тикера.
+
     Args:
-        request: FastAPI request object
-        ticker: Currency pair identifier (required)
-        
+        ticker: Идентификатор валютной пары (обязательный)
+        db_session: Сессия базы данных (внедряется)
+
     Returns:
-        List of price records
-        
+        Список записей цен
+
     Raises:
-        HTTPException: 422 if ticker parameter is invalid
-        HTTPException: 500 if service operation fails
+        HTTPException: 422 если параметр ticker неверный
+        HTTPException: 500 если операция сервиса не удалась
     """
     try:
         logger.info(f"GET /api/v1/prices/all - ticker={ticker}")
-        
-        # Get service instance
-        service = get_price_service(request)
-        
-        # Fetch all prices
-        records = service.get_all_prices(ticker)
-        
-        # Convert to response format
-        response = [convert_to_response(record) for record in records]
-        
-        logger.info(f"Returning {len(response)} price records for {ticker}")
-        return response
-        
+
+        # Использовать сервис с правильным управлением ресурсами
+        async with get_price_service(db_session) as service:
+            # Получить все цены
+            records = service.get_all_prices(ticker)
+
+            # Конвертировать в формат ответа
+            response = [convert_to_response(record) for record in records]
+
+            logger.info(f"Возвращаем {len(response)} записей цен для {ticker}")
+            return response
+
     except ServiceError as e:
-        logger.error(f"Service error in get_all_prices: {e}")
+        logger.error(f"Ошибка сервиса в get_all_prices: {e}")
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
-        logger.error(f"Unexpected error in get_all_prices: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        logger.error(f"Неожиданная ошибка в get_all_prices: {e}")
+        raise HTTPException(status_code=500, detail="Внутренняя ошибка сервера")
 
 
 @router.get(
     "/prices/latest",
     response_model=PriceRecordResponse,
-    summary="Get latest price for a ticker",
-    description="Retrieve the most recent price record for a specific cryptocurrency ticker",
+    summary="Получить последнюю цену для тикера",
+    description="Получить самую последнюю запись цены для конкретного тикера криптовалюты",
 )
 async def get_latest_price(
-    request: Request,
     ticker: str = Query(
         ...,
-        description="Currency pair identifier (e.g., 'btc_usd', 'eth_usd')",
+        description="Идентификатор валютной пары (например, 'btc_usd', 'eth_usd')",
         example="btc_usd",
+        regex="^(btc_usd|eth_usd)$",
     ),
+    db_session: Session = Depends(get_db_session),
 ) -> PriceRecordResponse:
     """
-    Get the latest price record for a specific ticker.
-    
+    Получить последнюю запись цены для конкретного тикера.
+
     Args:
-        request: FastAPI request object
-        ticker: Currency pair identifier (required)
-        
+        ticker: Идентификатор валютной пары (обязательный)
+        db_session: Сессия базы данных (внедряется)
+
     Returns:
-        Latest price record
-        
+        Последняя запись цены
+
     Raises:
-        HTTPException: 404 if no records exist for the ticker
-        HTTPException: 422 if ticker parameter is invalid
-        HTTPException: 500 if service operation fails
+        HTTPException: 404 если записи для тикера не существуют
+        HTTPException: 422 если параметр ticker неверный
+        HTTPException: 500 если операция сервиса не удалась
     """
     try:
         logger.info(f"GET /api/v1/prices/latest - ticker={ticker}")
-        
-        # Get service instance
-        service = get_price_service(request)
-        
-        # Fetch latest price
-        record = service.get_latest_price(ticker)
-        
-        # Return 404 if no records exist
-        if record is None:
-            logger.info(f"No price records found for {ticker}")
-            raise HTTPException(
-                status_code=404,
-                detail=f"No price records found for ticker '{ticker}'",
-            )
-        
-        # Convert to response format
-        response = convert_to_response(record)
-        
-        logger.info(f"Returning latest price for {ticker}: ${response.price}")
-        return response
-        
+
+        # Использовать сервис с правильным управлением ресурсами
+        async with get_price_service(db_session) as service:
+            # Получить последнюю цену
+            record = service.get_latest_price(ticker)
+
+            # Вернуть 404 если записи не существуют
+            if record is None:
+                logger.info(f"Записи цен для {ticker} не найдены")
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Записи цен для тикера '{ticker}' не найдены",
+                )
+
+            # Конвертировать в формат ответа
+            response = convert_to_response(record)
+
+            logger.info(f"Возвращаем последнюю цену для {ticker}: ${response.price}")
+            return response
+
     except HTTPException:
-        # Re-raise HTTP exceptions (like 404)
+        # Повторно поднять HTTP исключения (например, 404)
         raise
     except ServiceError as e:
-        logger.error(f"Service error in get_latest_price: {e}")
+        logger.error(f"Ошибка сервиса в get_latest_price: {e}")
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
-        logger.error(f"Unexpected error in get_latest_price: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        logger.error(f"Неожиданная ошибка в get_latest_price: {e}")
+        raise HTTPException(status_code=500, detail="Внутренняя ошибка сервера")
 
 
 @router.get(
     "/prices/filter",
     response_model=List[PriceRecordResponse],
-    summary="Get price records filtered by date range",
-    description="Retrieve price records for a ticker within an optional date range",
+    summary="Получить записи цен с фильтром по диапазону дат",
+    description="Получить записи цен для тикера в опциональном диапазоне дат",
 )
 async def get_prices_by_filter(
-    request: Request,
     ticker: str = Query(
         ...,
-        description="Currency pair identifier (e.g., 'btc_usd', 'eth_usd')",
+        description="Идентификатор валютной пары (например, 'btc_usd', 'eth_usd')",
         example="btc_usd",
+        regex="^(btc_usd|eth_usd)$",
     ),
     start_date: Optional[int] = Query(
         None,
-        description="Start timestamp (UNIX seconds), inclusive",
+        description="Начальный timestamp (UNIX секунды), включительно",
         example=1704067200,
         ge=0,
     ),
     end_date: Optional[int] = Query(
         None,
-        description="End timestamp (UNIX seconds), inclusive",
+        description="Конечный timestamp (UNIX секунды), включительно",
         example=1704153600,
         ge=0,
     ),
+    db_session: Session = Depends(get_db_session),
 ) -> List[PriceRecordResponse]:
     """
-    Get price records filtered by ticker and optional date range.
-    
+    Получить записи цен с фильтром по тикеру и опциональному диапазону дат.
+
     Args:
-        request: FastAPI request object
-        ticker: Currency pair identifier (required)
-        start_date: Start timestamp in UNIX seconds (optional)
-        end_date: End timestamp in UNIX seconds (optional)
-        
+        ticker: Идентификатор валютной пары (обязательный)
+        start_date: Начальный timestamp в UNIX секундах (опциональный)
+        end_date: Конечный timestamp в UNIX секундах (опциональный)
+        db_session: Сессия базы данных (внедряется)
+
     Returns:
-        List of price records within the date range
-        
+        Список записей цен в диапазоне дат
+
     Raises:
-        HTTPException: 422 if parameters are invalid
-        HTTPException: 500 if service operation fails
+        HTTPException: 422 если параметры неверные
+        HTTPException: 500 если операция сервиса не удалась
     """
     try:
         logger.info(
             f"GET /api/v1/prices/filter - ticker={ticker}, "
             f"start_date={start_date}, end_date={end_date}"
         )
-        
-        # Validate date range if both provided
+
+        # Проверить диапазон дат если оба предоставлены
         if start_date is not None and end_date is not None:
             if start_date > end_date:
                 raise HTTPException(
                     status_code=422,
-                    detail="start_date must be less than or equal to end_date",
+                    detail="start_date должен быть меньше или равен end_date",
                 )
-        
-        # Get service instance
-        service = get_price_service(request)
-        
-        # Fetch filtered prices
-        records = service.get_prices_by_date_range(ticker, start_date, end_date)
-        
-        # Convert to response format
-        response = [convert_to_response(record) for record in records]
-        
-        logger.info(
-            f"Returning {len(response)} filtered price records for {ticker}"
-        )
-        return response
-        
+
+        # Использовать сервис с правильным управлением ресурсами
+        async with get_price_service(db_session) as service:
+            # Получить отфильтрованные цены
+            records = service.get_prices_by_date_range(ticker, start_date, end_date)
+
+            # Конвертировать в формат ответа
+            response = [convert_to_response(record) for record in records]
+
+            logger.info(f"Возвращаем {len(response)} отфильтрованных записей цен для {ticker}")
+            return response
+
     except HTTPException:
-        # Re-raise HTTP exceptions (like 422)
+        # Повторно поднять HTTP исключения (например, 422)
         raise
     except ServiceError as e:
-        logger.error(f"Service error in get_prices_by_filter: {e}")
+        logger.error(f"Ошибка сервиса в get_prices_by_filter: {e}")
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
-        logger.error(f"Unexpected error in get_prices_by_filter: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        logger.error(f"Неожиданная ошибка в get_prices_by_filter: {e}")
+        raise HTTPException(status_code=500, detail="Внутренняя ошибка сервера")
