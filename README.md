@@ -1,5 +1,10 @@
 # 🚀 Трекер цен Deribit
 
+[![Pipeline Status](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/badges/main/pipeline.svg)](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/-/commits/main)
+[![Coverage Report](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/badges/main/coverage.svg)](https://gitlab.com/YOUR_USERNAME/deribit-price-tracker/-/commits/main)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+
 Современная система отслеживания цен криптовалют, которая интегрируется с API биржи Deribit для периодического получения индексных цен BTC_USD и ETH_USD, сохранения их в PostgreSQL и предоставления REST API для запроса исторических данных о ценах.
 
 ## ✨ Возможности
